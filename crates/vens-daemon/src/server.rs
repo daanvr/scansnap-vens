@@ -21,6 +21,7 @@ use vens_net::{host::SystemNetwork, network::Network};
 
 use crate::{
     button,
+    capture::Output,
     http::{Limits, read_request, refusal, refusal_status, status, write_refusal, write_response},
     job::{JobEvent, Report, run_job},
     request::escl_request,
@@ -50,6 +51,7 @@ pub struct Config {
 
 pub struct Capture {
     pub folder: PathBuf,
+    pub output: Output,
     pub network: SystemNetwork,
 }
 
@@ -771,6 +773,7 @@ pub fn serve_configured<S: Networks, L: Log>(
                         capture.network,
                         config.target,
                         &capture.folder,
+                        &capture.output,
                         &work,
                         |text| {
                             line(&messages, text.to_owned());

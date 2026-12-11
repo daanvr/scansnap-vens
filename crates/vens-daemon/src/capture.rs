@@ -22,6 +22,111 @@ pub enum CaptureError {
     Dimensions,
     Color(u8),
     Limit,
+    Write { name: String, kind: io::ErrorKind },
+}
+
+/// Names the two sides of a sheet in the file names of separate images.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideNames {
+    pub front: String,
+    pub back: String,
+}
+
+impl Default for SideNames {
+    fn default() -> Self {
+        Self {
+            front: "front".to_owned(),
+            back: "back".to_owned(),
+        }
+    }
+}
+
+/// Chooses what a Scan button press saves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Output {
+    /// One PDF for the whole stack.
+    Pdf,
+    /// One JPEG for each side, as the scanner sends it, named `<stamp>_<sheet>_<side>.jpg`.
+    Images(SideNames),
+}
+
+/// Saves each corrected side as its own JPEG without re-encoding it, as soon as the side ends.
+///
+/// The name holds the press time, the sheet number from 0001, and the side, so that the files sort in feed order.
+pub struct Images {
+    folder: PathBuf,
+    stamp: String,
+    names: SideNames,
+    jpeg: Vec<u8>,
+    written: Vec<PathBuf>,
+}
+
+impl Images {
+    #[must_use]
+    pub const fn new(folder: PathBuf, stamp: String, names: SideNames) -> Self {
+        Self {
+            folder,
+            stamp,
+            names,
+            jpeg: Vec::new(),
+            written: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn written(&self) -> &[PathBuf] {
+        &self.written
+    }
+}
+
+/// Stages `bytes` beside `destination` and exposes the file under its final name only when it is complete.
+fn publish_new(folder: &Path, destination: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut stage = tempfile::Builder::new()
+        .prefix(".scan-")
+        .suffix(".part")
+        .rand_bytes(12)
+        .tempfile_in(folder)?;
+    stage.write_all(bytes)?;
+    stage.as_file().sync_all()?;
+    stage
+        .persist_noclobber(destination)
+        .map(|_| ())
+        .map_err(|error| error.error)
+}
+
+impl PageSink for Images {
+    type Error = CaptureError;
+
+    fn append(&mut self, _: u32, _: Side, data: &[u8]) -> Result<(), Self::Error> {
+        self.jpeg
+            .len()
+            .checked_add(data.len())
+            .filter(|total| *total <= IMAGE_LIMIT)
+            .ok_or(CaptureError::Limit)?;
+        self.jpeg.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn finish(&mut self, sheet: u32, side: Side, lines: u16) -> Result<(), Self::Error> {
+        if self.written.len() >= PAGE_LIMIT {
+            return Err(CaptureError::Limit);
+        }
+        let mut jpeg = std::mem::take(&mut self.jpeg);
+        jpeg::set_height(&mut jpeg, lines).map_err(CaptureError::Image)?;
+        let suffix = match side {
+            Side::Front => &self.names.front,
+            Side::Back => &self.names.back,
+        };
+        let number = sheet.saturating_add(1);
+        let name = format!("{}_{number:04}_{suffix}.jpg", self.stamp);
+        let path = self.folder.join(&name);
+        publish_new(&self.folder, &path, &jpeg).map_err(|error| CaptureError::Write {
+            name,
+            kind: error.kind(),
+        })?;
+        self.written.push(path);
+        Ok(())
+    }
 }
 
 /// Gathers the corrected sides of a scan as individual pages without re-encoding their images.

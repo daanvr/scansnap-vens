@@ -2,6 +2,7 @@
 
 use std::{ffi::OsString, net::Ipv4Addr, path::PathBuf};
 
+use vens_daemon::capture::{Output, SideNames};
 use vens_daemon::invocation::{DEFAULT_PORT, DEFAULT_UUID, Invocation, USAGE, UsageError, parse};
 use vens_escl::uuid::Uuid;
 
@@ -30,6 +31,7 @@ fn a_consume_folder_enables_the_button_and_keeps_the_bridge() {
         run(&["--consume", "scanned documents", "--port", "9000"]),
         Ok(Invocation::Capture {
             folder: PathBuf::from("scanned documents"),
+            output: Output::Pdf,
             port: 9000,
             listen: None,
             target: Ipv4Addr::BROADCAST,
@@ -80,11 +82,78 @@ fn a_listen_address_limits_the_bridge_to_one_interface() {
             }),
             Ok(Invocation::Capture {
                 folder: PathBuf::from("scans"),
+                output: Output::Pdf,
                 port: DEFAULT_PORT,
                 listen: Some(Ipv4Addr::new(192, 0, 2, 8)),
                 target: Ipv4Addr::BROADCAST,
                 uuid: DEFAULT_UUID,
             }),
+        ]
+    );
+}
+
+#[test]
+fn images_save_one_jpeg_per_side_with_chosen_side_names() {
+    let capture = |output| Invocation::Capture {
+        folder: PathBuf::from("Inbox"),
+        output,
+        port: DEFAULT_PORT,
+        listen: None,
+        target: Ipv4Addr::BROADCAST,
+        uuid: DEFAULT_UUID,
+    };
+    assert_eq!(
+        run(&["--consume", "Inbox", "--images"]),
+        Ok(capture(Output::Images(SideNames::default())))
+    );
+    assert_eq!(
+        run(&[
+            "--side-names",
+            "voor,achter",
+            "--images",
+            "--consume",
+            "Inbox"
+        ]),
+        Ok(capture(Output::Images(SideNames {
+            front: "voor".to_owned(),
+            back: "achter".to_owned(),
+        })))
+    );
+}
+
+#[test]
+fn image_options_need_a_folder_and_safe_distinct_names() {
+    let errors = [
+        run(&["--images"]),
+        run(&["--consume", "Inbox", "--side-names", "voor,achter"]),
+        run(&["--consume", "Inbox", "--images", "--side-names"]),
+        run(&["--consume", "Inbox", "--images", "--side-names", "voor"]),
+        run(&[
+            "--consume",
+            "Inbox",
+            "--images",
+            "--side-names",
+            "voor,voor",
+        ]),
+        run(&[
+            "--consume",
+            "Inbox",
+            "--images",
+            "--side-names",
+            "../x,achter",
+        ]),
+        run(&["--consume", "Inbox", "--images", "--side-names", ",achter"]),
+    ];
+    assert_eq!(
+        errors,
+        [
+            Err(UsageError::NeedsConsume("--images")),
+            Err(UsageError::NeedsConsume("--side-names")),
+            Err(UsageError::MissingValue("--side-names")),
+            Err(UsageError::InvalidSideNames("voor".to_owned())),
+            Err(UsageError::InvalidSideNames("voor,voor".to_owned())),
+            Err(UsageError::InvalidSideNames("../x,achter".to_owned())),
+            Err(UsageError::InvalidSideNames(",achter".to_owned())),
         ]
     );
 }

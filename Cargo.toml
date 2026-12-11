@@ -21,6 +21,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 httparse = "1.10.1"
+jiff = "0.2"
 pdf-writer = "0.15.0"
 roxmltree = "0.21.2"
 tempfile = "3.27.0"

@@ -1,4 +1,4 @@
-use vens_daemon::capture::Pdf;
+use vens_daemon::capture::{Images, Pdf, SideNames};
 use vens_emulator::network::FixtureNetwork;
 use vens_net::{host::DirectorySink, operation, trace};
 
@@ -103,4 +103,82 @@ fn a_recorded_stack_publishes_one_pdf_with_six_embedded_jpegs() {
         ))
     })();
     assert_eq!(result, Some((1, 6, true, true, true, true)));
+}
+
+#[test]
+fn a_recorded_stack_saves_one_named_jpeg_per_side_beside_the_reference_images() {
+    let result = (|| {
+        let frames = marked_fixture()?;
+        let inbox = tempfile::tempdir().ok()?;
+        let mut network = FixtureNetwork::new(frames.clone())?;
+        let names = SideNames {
+            front: "voor".to_owned(),
+            back: "achter".to_owned(),
+        };
+        let mut images = Images::new(
+            inbox.path().to_path_buf(),
+            "2026-12-11_154752".to_owned(),
+            names,
+        );
+        operation::scan(&mut network, std::net::Ipv4Addr::BROADCAST, &mut images)
+            .outcome
+            .ok()?;
+        let reference = tempfile::tempdir().ok()?;
+        let mut fixture = FixtureNetwork::new(frames)?;
+        let mut directory = DirectorySink::new(reference.path().to_path_buf());
+        operation::scan(&mut fixture, std::net::Ipv4Addr::BROADCAST, &mut directory)
+            .outcome
+            .ok()?;
+        let pairs = [
+            ("2026-12-11_154752_0001_voor.jpg", "sheet-001-front.jpg"),
+            ("2026-12-11_154752_0001_achter.jpg", "sheet-001-back.jpg"),
+            ("2026-12-11_154752_0002_voor.jpg", "sheet-002-front.jpg"),
+            ("2026-12-11_154752_0002_achter.jpg", "sheet-002-back.jpg"),
+            ("2026-12-11_154752_0003_voor.jpg", "sheet-003-front.jpg"),
+            ("2026-12-11_154752_0003_achter.jpg", "sheet-003-back.jpg"),
+        ];
+        let identical = pairs.iter().all(|(name, reference_name)| {
+            match (
+                std::fs::read(inbox.path().join(name)),
+                std::fs::read(reference.path().join(reference_name)),
+            ) {
+                (Ok(saved), Ok(expected)) => saved == expected,
+                _ => false,
+            }
+        });
+        let entries = std::fs::read_dir(inbox.path()).ok()?.count();
+        let listed = images
+            .written()
+            .iter()
+            .filter_map(|path| path.file_name()?.to_str())
+            .eq(pairs.iter().map(|(name, _)| *name));
+        Some((entries, identical, listed))
+    })();
+    assert_eq!(result, Some((6, true, true)));
+}
+
+#[test]
+fn an_existing_file_is_never_overwritten() {
+    let result = (|| {
+        let inbox = tempfile::tempdir().ok()?;
+        let taken = inbox.path().join("2026-12-11_154752_0001_front.jpg");
+        std::fs::write(&taken, b"earlier scan").ok()?;
+        let mut network = FixtureNetwork::new(marked_fixture()?)?;
+        let mut images = Images::new(
+            inbox.path().to_path_buf(),
+            "2026-12-11_154752".to_owned(),
+            SideNames::default(),
+        );
+        let failed = operation::scan(&mut network, std::net::Ipv4Addr::BROADCAST, &mut images)
+            .outcome
+            .is_err();
+        let kept = std::fs::read(&taken).ok()? == b"earlier scan";
+        let leftovers = std::fs::read_dir(inbox.path())
+            .ok()?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".part"))
+            .count();
+        Some((failed, kept, leftovers))
+    })();
+    assert_eq!(result, Some((true, true, 0)));
 }

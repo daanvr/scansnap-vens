@@ -17,6 +17,7 @@ Replace `/path/to/consume` with an existing writable folder to save one PDF per 
 The same daemon can serve eSCL clients while it waits for the physical button.
 The bridge listens on port 8090.
 Add `--listen` with a local IPv4 address to listen and receive scanner messages on that address only, for example on a host that also joins a VPN.
+Add `--images` to save each side as the JPEG the scanner sends, unchanged apart from its height, instead of one PDF. The files are named `<local date>_<time>_<sheet>_<side>.jpg`, for example `2026-12-11_154752_0001_front.jpg`; `--side-names voor,achter` changes the side words. The log names the feed the paper was in before each button scan.
 
 The button guide explains how to use the Paperless-ngx consumption directory.
 [Scan to a folder](button-capture.md)

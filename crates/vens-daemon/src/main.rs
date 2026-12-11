@@ -11,6 +11,7 @@ use std::{
 use vens_core::control::LocalTime;
 use vens_daemon::{
     advertise::avahi_service,
+    capture::Output,
     http::Limits,
     invocation::{self, Invocation, USAGE},
     server::{self, Capture, Config, Log, Networks},
@@ -132,17 +133,18 @@ fn serve(
     listen: Option<Ipv4Addr>,
     target: Ipv4Addr,
     uuid: Uuid,
-    folder: Option<PathBuf>,
+    folder: Option<(PathBuf, Output)>,
 ) -> ExitCode {
     let mut log = Stderr::default();
     let system = System { listen };
-    let capture = if let Some(folder) = folder {
+    let capture = if let Some((folder, output)) = folder {
         if let Err(error) = tempfile::tempfile_in(&folder) {
             log.record(&format!("can't write to {}: {error}", folder.display()));
             return ExitCode::FAILURE;
         }
         Some(Capture {
             folder,
+            output,
             network: system.network(),
         })
     } else {
@@ -202,11 +204,12 @@ fn main() -> ExitCode {
         }) => serve(port, listen, target, uuid, None),
         Ok(Invocation::Capture {
             folder,
+            output,
             port,
             listen,
             target,
             uuid,
-        }) => serve(port, listen, target, uuid, Some(folder)),
+        }) => serve(port, listen, target, uuid, Some((folder, output))),
         Ok(Invocation::AvahiService { port, uuid }) => print(&avahi_service(port, uuid)),
         Ok(Invocation::Help) => print(USAGE),
         Err(error) => match write!(io::stderr().lock(), "vensd: {error}\n{USAGE}") {

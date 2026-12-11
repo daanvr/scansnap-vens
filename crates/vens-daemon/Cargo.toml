@@ -15,6 +15,7 @@ workspace = true
 
 [dependencies]
 httparse.workspace = true
+jiff.workspace = true
 pdf-writer.workspace = true
 roxmltree.workspace = true
 tempfile.workspace = true

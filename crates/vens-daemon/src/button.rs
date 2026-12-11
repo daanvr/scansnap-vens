@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use vens_core::{control::ReserveRefusal, trigger::RecentPresses};
+use vens_core::{control::ReserveRefusal, status::PaperPath, trigger::RecentPresses};
 use vens_escl::bridge::Refusal;
 use vens_net::{
     control::ControlError,
@@ -15,7 +15,7 @@ use vens_net::{
 };
 
 use crate::{
-    capture::Pdf,
+    capture::{Images, Output, Pdf, SideNames},
     job::{CREATION_HEADROOM_MILLIS, JobEvent, Report, run_reserved},
 };
 
@@ -113,8 +113,67 @@ fn release(scanner: Scanner, log: &impl Fn(&str)) {
     }
 }
 
-fn save(scanner: Scanner, folder: &Path, log: &impl Fn(&str)) {
+/// Names the moment of a press in the host's local time zone, as `2026-12-11_154752`.
+fn press_stamp() -> String {
+    jiff::Zoned::now().strftime("%Y-%m-%d_%H%M%S").to_string()
+}
+
+fn save(mut scanner: Scanner, folder: &Path, output: &Output, log: &impl Fn(&str)) {
     log("Scan button pressed");
+    match scanner.prepare().map(|prepared| prepared.paper()) {
+        Ok(PaperPath::TopChute) => log("feed: top chute (automatic document feeder)"),
+        Ok(PaperPath::FrontSlot) => {
+            log(
+                "feed: front slot, which vens can't scan yet; take the sheet out and use the top chute",
+            );
+            return release(scanner, log);
+        }
+        Ok(PaperPath::Absent) => {
+            log("feed: no paper found");
+            return release(scanner, log);
+        }
+        Err(error) => {
+            log(&format!("the paper position couldn't be read: {error:?}"));
+            return release(scanner, log);
+        }
+    }
+    match output {
+        Output::Pdf => save_pdf(scanner, folder, log),
+        Output::Images(names) => save_images(scanner, folder, names.clone(), log),
+    }
+}
+
+fn save_images(scanner: Scanner, folder: &Path, names: SideNames, log: &impl Fn(&str)) {
+    let mut images = Images::new(folder.to_path_buf(), press_stamp(), names);
+    let run = scanner.scan(&mut images);
+    if let Some(error) = run.keepalive_failure {
+        log(&format!("keepalive failed: {error}"));
+    }
+    for path in images.written() {
+        log(&format!("saved {}", path.display()));
+    }
+    match run.outcome {
+        Ok(summary) if summary.sheets == 0 => log("the scanner fed no sheet"),
+        Ok(summary) => log(&format!(
+            "saved {} images from {} sheets",
+            images.written().len(),
+            summary.sheets
+        )),
+        Err(JobFailure::Release { failure, .. }) => {
+            log(&format!(
+                "release after the button scan failed: {failure:?}"
+            ));
+        }
+        Err(error @ JobFailure::Scan { .. }) => {
+            log(&format!(
+                "the button scan failed after {} images: {error:?}",
+                images.written().len()
+            ));
+        }
+    }
+}
+
+fn save_pdf(scanner: Scanner, folder: &Path, log: &impl Fn(&str)) {
     let mut pdf = Pdf::default();
     let run = scanner.scan(&mut pdf);
     if let Some(error) = run.keepalive_failure {
@@ -145,6 +204,7 @@ pub(crate) fn run<T: Report>(
     mut network: SystemNetwork,
     target: Ipv4Addr,
     folder: &Path,
+    output: &Output,
     jobs: &Receiver<T>,
     log: impl Fn(&str),
 ) {
@@ -170,7 +230,7 @@ pub(crate) fn run<T: Report>(
         }
         log("waiting for the Scan button");
         match await_work(&mut scanner, &mut recent, jobs, &log) {
-            Work::Pressed => save(scanner, folder, &log),
+            Work::Pressed => save(scanner, folder, output, &log),
             Work::Escl(mut report) => run_reserved(scanner, &mut report),
             Work::Reconnect(job) => {
                 release(scanner, &log);

@@ -130,6 +130,32 @@ fn the_system_network_opens_real_ports_on_loopback() {
     );
 }
 
+fn listening_round() -> io::Result<(Ipv4Address, bool, Option<SocketAddr>)> {
+    let mut network = SystemNetwork::new(SHORT, GENEROUS).listening_on(Ipv4Addr::LOCALHOST);
+    let local = network.local_address(Ipv4Addr::BROADCAST)?;
+    let (_trigger, port) = network.open_trigger(local)?;
+    let peer = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+    peer.set_read_timeout(Some(GENEROUS))?;
+    let mut discovery = network.open_discovery()?;
+    discovery.send(b"probe", loopback(peer.local_addr()?)?)?;
+    let mut buffer = [0; 8];
+    let source = peer.recv_from(&mut buffer).ok().map(|(_, source)| source);
+    Ok((
+        local,
+        port.number() != 0,
+        source.filter(|source| source.ip() == Ipv4Addr::LOCALHOST),
+    ))
+}
+
+#[test]
+fn a_listening_network_binds_and_announces_only_its_address() {
+    let round = listening_round().ok();
+    assert_eq!(
+        round.map(|(local, trigger, source)| (local, trigger, source.is_some())),
+        Some((Ipv4Address::new([127, 0, 0, 1]), true, true))
+    );
+}
+
 #[test]
 fn a_nonblocking_datagram_port_reports_silence_at_once() {
     assert_eq!(nonblocking_silence().ok(), Some((None, true)));

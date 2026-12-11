@@ -30,13 +30,25 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 const USAGE_FAILURE: u8 = 2;
 
-struct System;
+struct System {
+    listen: Option<Ipv4Addr>,
+}
+
+impl System {
+    fn network(&self) -> SystemNetwork {
+        let network = SystemNetwork::new(PROBE_INTERVAL, DEADLINE);
+        match self.listen {
+            Some(address) => network.listening_on(address),
+            None => network,
+        }
+    }
+}
 
 impl Networks for System {
     type Network = SystemNetwork;
 
     fn network(&mut self) -> Option<SystemNetwork> {
-        Some(SystemNetwork::new(PROBE_INTERVAL, DEADLINE))
+        Some(Self::network(self))
     }
 }
 
@@ -98,10 +110,13 @@ fn register_dns_sd(port: u16, uuid: Uuid, log: &mut Stderr) {
     }
 }
 
-/// Listens on IPv6 and IPv4 wherever the host permits.
+/// Listens on the one local address in `listen`, or on IPv6 and IPv4 wherever the host permits.
 ///
 /// A dual-stack IPv6 socket already takes the IPv4 port, so the IPv4 bind may fail beside it; a host with IPv6-only sockets keeps both.
-fn bind(port: u16) -> io::Result<Vec<TcpListener>> {
+fn bind(port: u16, listen: Option<Ipv4Addr>) -> io::Result<Vec<TcpListener>> {
+    if let Some(address) = listen {
+        return TcpListener::bind((address, port)).map(|listener| Vec::from([listener]));
+    }
     match (
         TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)),
         TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)),
@@ -112,8 +127,15 @@ fn bind(port: u16) -> io::Result<Vec<TcpListener>> {
     }
 }
 
-fn serve(port: u16, target: Ipv4Addr, uuid: Uuid, folder: Option<PathBuf>) -> ExitCode {
+fn serve(
+    port: u16,
+    listen: Option<Ipv4Addr>,
+    target: Ipv4Addr,
+    uuid: Uuid,
+    folder: Option<PathBuf>,
+) -> ExitCode {
     let mut log = Stderr::default();
+    let system = System { listen };
     let capture = if let Some(folder) = folder {
         if let Err(error) = tempfile::tempfile_in(&folder) {
             log.record(&format!("can't write to {}: {error}", folder.display()));
@@ -121,12 +143,12 @@ fn serve(port: u16, target: Ipv4Addr, uuid: Uuid, folder: Option<PathBuf>) -> Ex
         }
         Some(Capture {
             folder,
-            network: SystemNetwork::new(PROBE_INTERVAL, DEADLINE),
+            network: system.network(),
         })
     } else {
         None
     };
-    let listeners = match bind(port) {
+    let listeners = match bind(port, listen) {
         Ok(listeners) => listeners,
         Err(error) => {
             log.record(&format!("can't listen on port {port}: {error}"));
@@ -155,7 +177,7 @@ fn serve(port: u16, target: Ipv4Addr, uuid: Uuid, folder: Option<PathBuf>) -> Ex
         request_timeout: REQUEST_TIMEOUT,
         write_timeout: WRITE_TIMEOUT,
     };
-    server::serve_configured(&listeners, System, config, log, capture);
+    server::serve_configured(&listeners, system, config, log, capture);
     ExitCode::FAILURE
 }
 
@@ -172,13 +194,19 @@ fn print(text: &str) -> ExitCode {
 
 fn main() -> ExitCode {
     match invocation::parse(env::args_os().skip(1)) {
-        Ok(Invocation::Serve { port, target, uuid }) => serve(port, target, uuid, None),
+        Ok(Invocation::Serve {
+            port,
+            listen,
+            target,
+            uuid,
+        }) => serve(port, listen, target, uuid, None),
         Ok(Invocation::Capture {
             folder,
             port,
+            listen,
             target,
             uuid,
-        }) => serve(port, target, uuid, Some(folder)),
+        }) => serve(port, listen, target, uuid, Some(folder)),
         Ok(Invocation::AvahiService { port, uuid }) => print(&avahi_service(port, uuid)),
         Ok(Invocation::Help) => print(USAGE),
         Err(error) => match write!(io::stderr().lock(), "vensd: {error}\n{USAGE}") {

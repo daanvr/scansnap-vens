@@ -17,6 +17,7 @@ fn no_arguments_serve_with_the_defaults() {
         run(&[]),
         Ok(Invocation::Serve {
             port: DEFAULT_PORT,
+            listen: None,
             target: Ipv4Addr::BROADCAST,
             uuid: DEFAULT_UUID,
         })
@@ -30,6 +31,7 @@ fn a_consume_folder_enables_the_button_and_keeps_the_bridge() {
         Ok(Invocation::Capture {
             folder: PathBuf::from("scanned documents"),
             port: 9000,
+            listen: None,
             target: Ipv4Addr::BROADCAST,
             uuid: DEFAULT_UUID,
         })
@@ -55,9 +57,35 @@ fn each_option_sets_its_value() {
         run(&["--port", "9000", "--address", "192.0.2.7", "--uuid", ID]).ok(),
         Uuid::parse(ID).map(|uuid| Invocation::Serve {
             port: 9000,
+            listen: None,
             target: Ipv4Addr::new(192, 0, 2, 7),
             uuid,
         })
+    );
+}
+
+#[test]
+fn a_listen_address_limits_the_bridge_to_one_interface() {
+    assert_eq!(
+        [
+            run(&["--listen", "192.0.2.8"]),
+            run(&["--listen", "192.0.2.8", "--consume", "scans"]),
+        ],
+        [
+            Ok(Invocation::Serve {
+                port: DEFAULT_PORT,
+                listen: Some(Ipv4Addr::new(192, 0, 2, 8)),
+                target: Ipv4Addr::BROADCAST,
+                uuid: DEFAULT_UUID,
+            }),
+            Ok(Invocation::Capture {
+                folder: PathBuf::from("scans"),
+                port: DEFAULT_PORT,
+                listen: Some(Ipv4Addr::new(192, 0, 2, 8)),
+                target: Ipv4Addr::BROADCAST,
+                uuid: DEFAULT_UUID,
+            }),
+        ]
     );
 }
 
@@ -89,6 +117,9 @@ fn each_usage_error_names_its_problem() {
         run(&["status"]),
         run(&["--port", "9000", "avahi-service"]),
         run(&["avahi-service", "--address", "192.0.2.7"]),
+        run(&["--listen"]),
+        run(&["--listen", "lan"]),
+        run(&["avahi-service", "--listen", "192.0.2.8"]),
     ];
     assert_eq!(
         errors,
@@ -103,6 +134,12 @@ fn each_usage_error_names_its_problem() {
             Err(UsageError::UnknownSubcommand("avahi-service".to_owned())),
             Err(UsageError::ForeignOption {
                 option: "--address",
+                subcommand: "avahi-service",
+            }),
+            Err(UsageError::MissingValue("--listen")),
+            Err(UsageError::InvalidAddress("lan".to_owned())),
+            Err(UsageError::ForeignOption {
+                option: "--listen",
                 subcommand: "avahi-service",
             }),
         ]

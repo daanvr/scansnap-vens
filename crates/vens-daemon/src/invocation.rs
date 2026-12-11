@@ -9,7 +9,7 @@ pub const DEFAULT_UUID: Uuid = Uuid::from_bytes([
 ]);
 const AVAHI_SERVICE: &str = "avahi-service";
 
-pub const USAGE: &str = "usage: vensd [--port <port>] [--address <ipv4>] [--uuid <uuid>] [--consume <folder>]
+pub const USAGE: &str = "usage: vensd [--port <port>] [--listen <ipv4>] [--address <ipv4>] [--uuid <uuid>] [--consume <folder>]
        vensd avahi-service [--port <port>] [--uuid <uuid>]
 
   vensd
@@ -19,6 +19,7 @@ pub const USAGE: &str = "usage: vensd [--port <port>] [--address <ipv4>] [--uuid
 
 options:
   --port <port>      listen on this TCP port (default 8090)
+  --listen <ipv4>    listen and receive scanner messages only on this local address (default: all addresses)
   --address <ipv4>   reach the scanner at this address instead of a broadcast search
   --uuid <uuid>      identify the bridge with this UUID (default 9ff23966-94ee-48d8-9284-1e1e09ff7271)
   --consume <folder> keep the scanner reserved and save a PDF when you press Scan
@@ -29,12 +30,14 @@ options:
 pub enum Invocation {
     Serve {
         port: u16,
+        listen: Option<Ipv4Addr>,
         target: Ipv4Addr,
         uuid: Uuid,
     },
     Capture {
         folder: PathBuf,
         port: u16,
+        listen: Option<Ipv4Addr>,
         target: Ipv4Addr,
         uuid: Uuid,
     },
@@ -105,6 +108,7 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Invocation
     let mut words = arguments.into_iter();
     let mut subcommand = Subcommand::Serve;
     let mut port = DEFAULT_PORT;
+    let mut listen = None;
     let mut target = Ipv4Addr::BROADCAST;
     let mut uuid = DEFAULT_UUID;
     let mut consume = None;
@@ -120,6 +124,18 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Invocation
                     .ok()
                     .filter(|port| *port != 0)
                     .ok_or(UsageError::InvalidPort(text))?;
+            }
+            "--listen" if subcommand == Subcommand::AvahiService => {
+                return Err(UsageError::ForeignOption {
+                    option: "--listen",
+                    subcommand: AVAHI_SERVICE,
+                });
+            }
+            "--listen" => {
+                let text = value(&mut words, "--listen")?;
+                let address: Ipv4Addr =
+                    text.parse().map_err(|_| UsageError::InvalidAddress(text))?;
+                listen = Some(address);
             }
             "--address" if subcommand == Subcommand::AvahiService => {
                 return Err(UsageError::ForeignOption {
@@ -163,10 +179,16 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Invocation
         (Subcommand::Serve, Some(folder)) => Invocation::Capture {
             folder,
             port,
+            listen,
             target,
             uuid,
         },
-        (Subcommand::Serve, None) => Invocation::Serve { port, target, uuid },
+        (Subcommand::Serve, None) => Invocation::Serve {
+            port,
+            listen,
+            target,
+            uuid,
+        },
         (Subcommand::AvahiService, _) => Invocation::AvahiService { port, uuid },
     })
 }

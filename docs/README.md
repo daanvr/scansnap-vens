@@ -16,6 +16,7 @@ In the README command, replace `192.0.2.7` with that address.
 Replace `/path/to/consume` with an existing writable folder to save one PDF per scan.
 The same daemon can serve eSCL clients while it waits for the physical button.
 The bridge listens on port 8090.
+Add `--listen` with a local IPv4 address to listen and receive scanner messages on that address only, for example on a host that also joins a VPN.
 
 The button guide explains how to use the Paperless-ngx consumption directory.
 [Scan to a folder](button-capture.md)

@@ -142,7 +142,16 @@ impl UdpPort {
     ///
     /// Fails when the socket can't be bound or configured.
     pub fn open(deadline: Duration) -> io::Result<Self> {
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, ANY_PORT))?;
+        Self::open_on(Ipv4Addr::UNSPECIFIED, deadline)
+    }
+
+    /// Opens the port on one local address, so that it receives only on that interface.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the socket can't be bound or configured.
+    pub fn open_on(local: Ipv4Addr, deadline: Duration) -> io::Result<Self> {
+        let socket = UdpSocket::bind((local, ANY_PORT))?;
         socket.set_broadcast(true)?;
         socket.set_read_timeout(Some(deadline))?;
         Ok(Self {
@@ -243,6 +252,7 @@ pub fn local_address_toward(target: Ipv4Addr) -> io::Result<Ipv4Addr> {
 pub struct SystemNetwork {
     probe_interval: Duration,
     deadline: Duration,
+    listen: Option<Ipv4Addr>,
 }
 
 impl SystemNetwork {
@@ -252,6 +262,16 @@ impl SystemNetwork {
         Self {
             probe_interval,
             deadline,
+            listen: None,
+        }
+    }
+
+    /// Binds every scanner socket to `address` and announces it to the scanner, instead of the address that the routing table selects.
+    #[must_use]
+    pub const fn listening_on(self, address: Ipv4Addr) -> Self {
+        Self {
+            listen: Some(address),
+            ..self
         }
     }
 }
@@ -265,6 +285,9 @@ impl Network for SystemNetwork {
     type Clock = SleepingClock;
 
     fn local_address(&mut self, target: Ipv4Addr) -> io::Result<Ipv4Address> {
+        if let Some(address) = self.listen {
+            return Ok(Ipv4Address::new(address.octets()));
+        }
         let route = if target.is_broadcast() {
             ROUTE_PROBE
         } else {
@@ -274,7 +297,10 @@ impl Network for SystemNetwork {
     }
 
     fn open_discovery(&mut self) -> io::Result<UdpPort> {
-        UdpPort::open(self.probe_interval)
+        UdpPort::open_on(
+            self.listen.unwrap_or(Ipv4Addr::UNSPECIFIED),
+            self.probe_interval,
+        )
     }
 
     fn keepalive(&mut self, discovery: UdpPort, scanner: Ipv4Addr) -> io::Result<UdpPort> {
